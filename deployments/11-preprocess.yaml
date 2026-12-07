@@ -29,6 +29,11 @@ spec:
           ports:
             - name: http
               containerPort: 8081
+          # 384Mi rather than the 256Mi in the M1 design: a photo at the 40-megapixel decode cap
+          # needs about 120 MB as raw RGB, on top of the Python process itself.
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 384Mi }
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

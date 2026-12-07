@@ -16,6 +16,12 @@ OUT="$ROOT/docs/evidence/m2/$CLUSTER"
 : "${GATEWAY_URL:?Set GATEWAY_URL to the gateway NodePort, e.g. http://<node-ip>:30080}"
 GATEWAY_URL="${GATEWAY_URL%/}"
 INFERENCE=app.kubernetes.io/component=inference
+# Milestone 3 storage manifests (PV + PVC); Minikube uses a hostPath PV instead of the NFS one.
+if [[ "$CLUSTER" == minikube ]]; then
+  STORAGE_MANIFESTS=(-f "$ROOT/storage/31-storage-pvc.yaml" -f "$ROOT/storage/minikube/")
+else
+  STORAGE_MANIFESTS=(-f "$ROOT/storage/")
+fi
 
 WORK="$(mktemp -d)"
 BG_PIDS=()
@@ -143,8 +149,8 @@ done
 # --- 06: teardown and rebuild (T12) --------------------------------------------------------
 if [[ "${SKIP_REBUILD:-0}" != "1" ]]; then
   step 06-rebuild "kubectl delete -f, then kubectl apply -f: the stack comes back with no manual steps (T12)"
-  run kubectl delete -f "$ROOT/deployments/" -f "$ROOT/services/" --wait=true
-  run kubectl apply -f "$ROOT/deployments/" -f "$ROOT/services/"
+  run kubectl delete -f "$ROOT/deployments/" -f "$ROOT/services/" "${STORAGE_MANIFESTS[@]}" --wait=true
+  run kubectl apply -f "$ROOT/deployments/" -f "$ROOT/services/" "${STORAGE_MANIFESTS[@]}"
   for d in gateway preprocess inference storage; do
     run kubectl -n "$NS" rollout status "deploy/$d" --timeout=180s
   done

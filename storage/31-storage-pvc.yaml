@@ -1,0 +1,20 @@
+# Milestone 3: the claim the storage Deployment mounts at /data (deployments/13-storage.yaml).
+# Bound by name to storage-data-pv (storage/30-storage-pv.yaml on FABRIC,
+# storage/minikube/30-storage-pv.yaml on Minikube); storageClassName "" turns off dynamic
+# provisioning so a cluster's default StorageClass cannot hand out an unrelated volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: storage-data-pvc
+  namespace: imgpipe
+  labels:
+    app.kubernetes.io/name: kubevision
+    app.kubernetes.io/component: storage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""
+  volumeName: storage-data-pv
+  resources:
+    requests:
+      storage: 2Gi

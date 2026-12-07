@@ -1,0 +1,29 @@
+# Minikube replacement for storage/30-storage-pv.yaml (development only).
+#
+# Same name, size and claim as the FABRIC PV, but a hostPath on the Minikube node. Minikube keeps
+# /data across `minikube stop/start`, so this survives pod deletion, rebuilds and cluster restarts
+# (not `minikube delete`). Like NFS, hostPath ignores fsGroup, so create the directory for the
+# storage container's user first, exactly as the FABRIC runbook does on node1:
+#
+#   minikube ssh -- sudo install -d -o 10001 -g 10001 -m 0750 /data/kubevision
+#   kubectl apply -f deployments/ -f services/ -f storage/31-storage-pvc.yaml -f storage/minikube/
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: storage-data-pv
+  labels:
+    app.kubernetes.io/name: kubevision
+    app.kubernetes.io/component: storage
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: imgpipe
+    name: storage-data-pvc
+  hostPath:
+    path: /data/kubevision
+    type: Directory          # Fail loudly if the step above was skipped.

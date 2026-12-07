@@ -1,0 +1,37 @@
+# Milestone 3: the PersistentVolume behind the storage service, on FABRIC.
+#
+# node1 (192.168.1.1) exports /opt/data over NFS to the cluster's private network (the course's
+# playbook-nfs.yml, run by the runbook). This PV is a 2 Gi slice of that share, so the data lives
+# outside every pod and node-local disk: the storage pod can be deleted, restarted, rescheduled to
+# another node, or the whole stack torn down, and the files are still there.
+#
+# Statically provisioned: RKE2 ships no default StorageClass, and a fixed PV makes it obvious
+# where the bytes are. The directory must exist and belong to the storage container's user
+# (UID 10001), because NFS volumes ignore fsGroup; the runbook creates it with
+#   sudo install -d -o 10001 -g 10001 -m 0750 /opt/data/kubevision
+#
+# Retain: deleting the claim never deletes data. `kubectl delete -f storage/` removes this PV
+# object too, and re-applying it creates a fresh, unbound PV over the same directory, so the
+# rebuild test (T12) comes back with every earlier upload. Minikube uses storage/minikube/ instead.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: storage-data-pv
+  labels:
+    app.kubernetes.io/name: kubevision
+    app.kubernetes.io/component: storage
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce            # One writer: storage runs as a single replica with Recreate.
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""         # Static: only a claim asking for no class (ours) can bind it.
+  claimRef:                    # Reserved for storage-data-pvc; nothing else can take it.
+    namespace: imgpipe
+    name: storage-data-pvc
+  mountOptions:
+    - hard                     # Block and retry if node1 is briefly unreachable; never fail writes silently.
+  nfs:
+    server: 192.168.1.1
+    path: /opt/data/kubevision

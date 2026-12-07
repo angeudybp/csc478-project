@@ -1,8 +1,11 @@
 # storage: the only stateful service. Exactly one replica, so there is a single writer.
 #
-# Milestone 2: /data is an emptyDir -- data survives container restarts but is lost when the
-# pod is deleted. Milestone 3 swaps the volume below for the storage-data-pvc claim; Recreate is
-# already set because a ReadWriteOnce volume cannot be attached to two pods during a rolling update.
+# Milestone 3: /data is the storage-data-pvc claim (storage/31-storage-pvc.yaml), backed on FABRIC
+# by an NFS share on node1 (storage/30-storage-pv.yaml). Originals, 224 px images and prediction
+# records therefore survive pod deletion, rescheduling to another node, and a full teardown.
+# (Milestone 2 used an emptyDir here, which lost everything with the pod.)
+# Recreate, not RollingUpdate: the old pod releases the ReadWriteOnce volume before the new one
+# starts, so there is never a second writer.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,8 +34,8 @@ spec:
         fsGroup: 10001
       volumes:
         - name: data
-          emptyDir:
-            sizeLimit: 1Gi
+          persistentVolumeClaim:
+            claimName: storage-data-pvc
       containers:
         - name: storage
           image: ghcr.io/angeudybp/kubevision-storage:0.2.0
@@ -46,6 +49,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

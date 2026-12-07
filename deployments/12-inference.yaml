@@ -6,6 +6,10 @@
 #
 # The two containers share an emptyDir, which only works inside one pod; each replica
 # therefore reports its own traffic, which shows how the Service spreads requests.
+#
+# Resources (Milestone 3, as designed in M1 §3.7): MobileNetV2 is a 14 MB model and ONNX Runtime
+# runs it on one thread per replica, so 0.25 CPU / 256 Mi is reserved and 1 CPU / 768 Mi is the
+# ceiling. Three replicas fit on one 4-core, 8 GB FABRIC node, and none can starve its neighbours.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -65,6 +69,9 @@ spec:
           volumeMounts:
             - name: request-log
               mountPath: /var/log/app
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: 1, memory: 768Mi }
           # Not ready until the model has loaded, so new pods never get traffic too early.
           readinessProbe:
             httpGet: { path: /readyz, port: http }
@@ -89,6 +96,9 @@ spec:
             - name: request-log
               mountPath: /var/log/app
               readOnly: true
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 128Mi }
           readinessProbe:
             httpGet: { path: /readyz, port: metrics }
             periodSeconds: 5
