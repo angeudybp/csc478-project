@@ -32,6 +32,12 @@ MAX_OBJECT_BYTES = 9 * 1024 * 1024  # Uploads are capped at 8 MB by the gateway;
 # The evidence scripts add ~130 test uploads per run, so real uploads stay listed through
 # dozens of runs, while one request can never read more than this.
 MAX_SCAN_LINES = 10_000
+# Bounds that hold even if the index was written by something other than save_result: index
+# lines are ~100 bytes, so a longer one is skipped, and one listing reads at most 8 MB.
+MAX_INDEX_LINE_BYTES = 4 * 1024
+MAX_SCAN_BYTES = 8 * 1024 * 1024
+MAX_RESULT_BYTES = 64 * 1024  # A prediction record is ~1-2 KB.
+SOURCES = ("user", "test")
 
 IMAGE_ID = re.compile(r"^img_[A-Za-z0-9]{1,40}$")  # Also prevents path traversal via the ID.
 VARIANTS = {"original": "originals", "processed": "processed"}
@@ -95,9 +101,14 @@ def save_result(image_id: str, record: dict) -> bool:
         with _index_lock:
             index = DATA_DIR / "index" / "manifest.jsonl"
             index.parent.mkdir(parents=True, exist_ok=True)
+            # Only short, checked values go into the shared index, so every line stays small.
+            saved_at = record.get("createdAt")
+            source = record.get("source")
+            line = {"imageId": image_id,
+                    "savedAt": saved_at if isinstance(saved_at, str) and len(saved_at) <= 40 else None,
+                    "source": source if source in SOURCES else "user"}
             with index.open("a") as f:
-                f.write(json.dumps({"imageId": image_id, "savedAt": record.get("createdAt"),
-                                    "source": record.get("source", "user")}) + "\n")
+                f.write(json.dumps(line) + "\n")
     return is_new
 
 
@@ -109,24 +120,35 @@ def load_result(image_id: str) -> dict | None:
         return None
 
 
-def _newest_lines(path: Path, max_lines: int, chunk: int = 64 * 1024):
+def _newest_lines(path: Path, max_lines: int, chunk: int = 64 * 1024,
+                  max_line_bytes: int = MAX_INDEX_LINE_BYTES, max_bytes: int = MAX_SCAN_BYTES):
     """Yield up to ``max_lines`` lines of ``path``, last line first, reading backwards in fixed
-    chunks: memory stays at one chunk and the work at ``max_lines``, however big the file."""
+    chunks. Bounded however the file looks: memory stays near ``chunk + max_line_bytes`` (a
+    longer line is skipped without being buffered) and at most ``max_bytes`` are read."""
     with path.open("rb") as f:
         pos = f.seek(0, os.SEEK_END)
-        tail = b""
-        produced = 0
-        while pos > 0 and produced < max_lines:
+        tail = b""         # The partial line at the start of what has been read so far.
+        skipping = False   # Inside an over-long line: drop bytes until its start is found.
+        produced = read = 0
+        while pos > 0 and produced < max_lines and read < max_bytes:
             step = min(chunk, pos)
             pos -= step
             f.seek(pos)
             parts = (f.read(step) + tail).split(b"\n")
+            read += step
+            if skipping:
+                if len(parts) == 1:
+                    continue          # Still inside the over-long line (tail stays empty).
+                parts.pop()           # Its first bytes; the line is now fully skipped.
+                skipping = False
             tail = parts.pop(0)  # May be cut off at the chunk boundary: finish it next round.
+            if len(tail) > max_line_bytes:
+                tail, skipping = b"", True
             for line in reversed(parts):
-                if line and produced < max_lines:
+                if line and len(line) <= max_line_bytes and produced < max_lines:
                     produced += 1
                     yield line
-        if tail and produced < max_lines:
+        if tail and not skipping and pos == 0 and produced < max_lines:
             yield tail
 
 
@@ -201,8 +223,14 @@ async def get_object(image_id: str, variant: str):
 @app.put("/results/{image_id}")
 async def put_result(image_id: str, request: Request):
     _check_id(image_id)
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_RESULT_BYTES:  # Refuse before reading the body.
+        raise ApiError(413, "PAYLOAD_TOO_LARGE", "Result record is too large")
+    body = await request.body()
+    if len(body) > MAX_RESULT_BYTES:
+        raise ApiError(413, "PAYLOAD_TOO_LARGE", "Result record is too large")
     try:
-        record = await request.json()
+        record = json.loads(body)
     except ValueError:
         raise ApiError(400, "BAD_REQUEST", "Body must be JSON")
     if not isinstance(record, dict):

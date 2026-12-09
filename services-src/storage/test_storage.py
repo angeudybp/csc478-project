@@ -141,3 +141,34 @@ def test_filtered_listing_scans_a_bounded_number_of_index_lines(client, monkeypa
     client.put("/results/img_NEW", json={"source": "user"})
     ids = [r["imageId"] for r in client.get("/results?limit=10&source=user").json()["results"]]
     assert ids == ["img_NEW"]  # img_OLD is 62 lines back, past the scan cap.
+
+
+def test_newest_lines_skips_an_over_long_line_without_buffering_it(tmp_path):
+    path = tmp_path / "index.jsonl"
+    path.write_bytes(b"first\n" + b"x" * 50_000 + b"\nsecond\nthird\n")
+    got = list(storage._newest_lines(path, 100, chunk=1000, max_line_bytes=4096))
+    assert got == [b"third", b"second", b"first"]
+    # An over-long first line (no newline before it) is dropped too.
+    path.write_bytes(b"y" * 50_000 + b"\nonly\n")
+    assert list(storage._newest_lines(path, 100, chunk=1000, max_line_bytes=4096)) == [b"only"]
+
+
+def test_newest_lines_reads_at_most_max_bytes(tmp_path):
+    path = tmp_path / "index.jsonl"
+    path.write_bytes(b"".join(b"line%04d\n" % i for i in range(1000)))  # 9 bytes a line
+    got = list(storage._newest_lines(path, 10_000, chunk=90, max_bytes=900))
+    # 900 bytes hold the newest 100 lines; the oldest of them is held back, because when the
+    # budget runs out the line at the start of what was read may be cut off.
+    assert got == [b"line%04d" % i for i in range(999, 900, -1)]
+
+
+def test_oversized_result_record_is_413(client):
+    big = {"label": "cat", "pad": "x" * (storage.MAX_RESULT_BYTES + 1)}
+    assert client.put("/results/img_BIG", json=big).status_code == 413
+    assert client.get("/results/img_BIG").status_code == 404
+
+
+def test_index_lines_stay_small_whatever_the_record_holds(client, tmp_path):
+    client.put("/results/img_W", json={"createdAt": "z" * 30_000, "source": "admin" * 1000})
+    line = json.loads((tmp_path / "index" / "manifest.jsonl").read_text().splitlines()[-1])
+    assert line == {"imageId": "img_W", "savedAt": None, "source": "user"}

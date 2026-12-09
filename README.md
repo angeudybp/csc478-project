@@ -256,7 +256,7 @@ Service is spreading load, while the model server itself stays free of metrics c
 
 ## Tests
 
-- **Unit tests** (62, pytest): `docker run --rm -v "$PWD/services-src:/src" -w /src python:3.11-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"`
+- **Unit tests** (70, pytest): `docker run --rm -v "$PWD/services-src:/src" -w /src python:3.11-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"`
 - **API smoke test** (18 checks: happy path, retrieval, label-named downloads, 413/415/400/404 cases, UI): `scripts/smoke.sh`
 - **Operational evidence** (scaling, self-healing, scale-to-zero, load balancing, rebuild): `scripts/evidence.sh`
 
