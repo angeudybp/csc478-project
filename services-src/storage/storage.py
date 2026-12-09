@@ -16,7 +16,6 @@ import json
 import os
 import re
 import threading
-from collections import deque
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +28,10 @@ from kv_common import ApiError, create_app
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 MAX_OBJECT_BYTES = 9 * 1024 * 1024  # Uploads are capped at 8 MB by the gateway; leave headroom.
+# How far back a filtered listing (GET /results?source=...) searches: about 1 MB of index.
+# The evidence scripts add ~130 test uploads per run, so real uploads stay listed through
+# dozens of runs, while one request can never read more than this.
+MAX_SCAN_LINES = 10_000
 
 IMAGE_ID = re.compile(r"^img_[A-Za-z0-9]{1,40}$")  # Also prevents path traversal via the ID.
 VARIANTS = {"original": "originals", "processed": "processed"}
@@ -106,20 +109,40 @@ def load_result(image_id: str) -> dict | None:
         return None
 
 
+def _newest_lines(path: Path, max_lines: int, chunk: int = 64 * 1024):
+    """Yield up to ``max_lines`` lines of ``path``, last line first, reading backwards in fixed
+    chunks: memory stays at one chunk and the work at ``max_lines``, however big the file."""
+    with path.open("rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        tail = b""
+        produced = 0
+        while pos > 0 and produced < max_lines:
+            step = min(chunk, pos)
+            pos -= step
+            f.seek(pos)
+            parts = (f.read(step) + tail).split(b"\n")
+            tail = parts.pop(0)  # May be cut off at the chunk boundary: finish it next round.
+            for line in reversed(parts):
+                if line and produced < max_lines:
+                    produced += 1
+                    yield line
+        if tail and produced < max_lines:
+            yield tail
+
+
 def list_results(limit: int, source: str | None = None) -> list[dict]:
     """The newest ``limit`` results, optionally only those whose ``source`` matches.
 
-    With a source filter the whole index is searched, newest first, so real uploads are found
-    however many test uploads came after them. A record without a source predates the field
-    and counts as "user" (the gateway's default).
+    With a source filter the index is searched newest first, so real uploads are found however
+    many test uploads came after them, up to the newest MAX_SCAN_LINES uploads. The cap bounds
+    the work one public request can cause (the index grows with every upload). A record without
+    a source predates the field and counts as "user" (the gateway's default).
     """
     index = DATA_DIR / "index" / "manifest.jsonl"
     if not index.exists():
         return []
-    with index.open() as f:
-        lines = f.readlines() if source else deque(f, maxlen=limit)
     results = []
-    for line in reversed(lines):
+    for line in _newest_lines(index, MAX_SCAN_LINES if source else limit):
         try:
             entry = json.loads(line)
             image_id = entry["imageId"]

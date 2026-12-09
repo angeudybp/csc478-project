@@ -119,3 +119,25 @@ def test_source_filter_reads_index_lines_written_before_the_field(client, tmp_pa
 
 def test_unknown_source_filter_is_rejected(client):
     assert client.get("/results?source=admin").status_code == 400
+
+
+@pytest.mark.parametrize("chunk", [1, 7, 64 * 1024])
+def test_newest_lines_reads_backwards_across_chunk_boundaries(tmp_path, chunk):
+    path = tmp_path / "index.jsonl"
+    lines = [f'{{"imageId": "img_{i}", "pad": "{"x" * (i % 13)}"}}' for i in range(200)]
+    path.write_text("\n".join(lines) + "\n")
+    got = [line.decode() for line in storage._newest_lines(path, 1000, chunk=chunk)]
+    assert got == lines[::-1]
+    assert [line.decode() for line in storage._newest_lines(path, 3, chunk=chunk)] == lines[:-4:-1]
+    path.write_text("\n".join(lines))  # No trailing newline: the last line still comes first.
+    assert next(storage._newest_lines(path, 1, chunk=chunk)).decode() == lines[-1]
+
+
+def test_filtered_listing_scans_a_bounded_number_of_index_lines(client, monkeypatch):
+    monkeypatch.setattr(storage, "MAX_SCAN_LINES", 50)
+    client.put("/results/img_OLD", json={"source": "user"})
+    for i in range(60):
+        client.put(f"/results/img_T{i}", json={"source": "test"})
+    client.put("/results/img_NEW", json={"source": "user"})
+    ids = [r["imageId"] for r in client.get("/results?limit=10&source=user").json()["results"]]
+    assert ids == ["img_NEW"]  # img_OLD is 62 lines back, past the scan cap.

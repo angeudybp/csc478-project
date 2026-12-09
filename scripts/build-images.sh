@@ -9,7 +9,7 @@
 # and the packages set to public so cluster nodes can pull without a secret.
 #
 # Each image gets the tag its manifest in deployments/ asks for, so what is built is what gets
-# deployed (gateway and storage are 0.3.0, the rest 0.2.0). TAG=x.y.z overrides it for all five.
+# deployed (gateway 0.3.0, storage 0.3.1, the rest 0.2.0). TAG=x.y.z overrides it for all five.
 set -euo pipefail
 
 REGISTRY="${REGISTRY:-ghcr.io/angeudybp}"
