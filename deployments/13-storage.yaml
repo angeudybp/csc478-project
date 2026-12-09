@@ -38,7 +38,7 @@ spec:
             claimName: storage-data-pvc
       containers:
         - name: storage
-          image: ghcr.io/angeudybp/kubevision-storage:0.2.0
+          image: ghcr.io/angeudybp/kubevision-storage:0.3.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

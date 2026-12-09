@@ -93,7 +93,8 @@ def save_result(image_id: str, record: dict) -> bool:
             index = DATA_DIR / "index" / "manifest.jsonl"
             index.parent.mkdir(parents=True, exist_ok=True)
             with index.open("a") as f:
-                f.write(json.dumps({"imageId": image_id, "savedAt": record.get("createdAt")}) + "\n")
+                f.write(json.dumps({"imageId": image_id, "savedAt": record.get("createdAt"),
+                                    "source": record.get("source", "user")}) + "\n")
     return is_new
 
 
@@ -105,20 +106,35 @@ def load_result(image_id: str) -> dict | None:
         return None
 
 
-def list_results(limit: int) -> list[dict]:
+def list_results(limit: int, source: str | None = None) -> list[dict]:
+    """The newest ``limit`` results, optionally only those whose ``source`` matches.
+
+    With a source filter the whole index is searched, newest first, so real uploads are found
+    however many test uploads came after them. A record without a source predates the field
+    and counts as "user" (the gateway's default).
+    """
     index = DATA_DIR / "index" / "manifest.jsonl"
     if not index.exists():
         return []
     with index.open() as f:
-        recent = deque(f, maxlen=limit)
+        lines = f.readlines() if source else deque(f, maxlen=limit)
     results = []
-    for line in reversed(recent):
+    for line in reversed(lines):
         try:
-            record = load_result(json.loads(line)["imageId"])
-        except (ValueError, KeyError):
+            entry = json.loads(line)
+            image_id = entry["imageId"]
+        except (ValueError, KeyError, TypeError):
             continue
-        if record is not None:
-            results.append(record)
+        # Index lines written since the source field was added carry it, so test uploads are
+        # skipped without opening their record; older lines need the record to tell.
+        if source and entry.get("source", source) != source:
+            continue
+        record = load_result(image_id)
+        if record is None or (source and record.get("source", "user") != source):
+            continue
+        results.append(record)
+        if len(results) == limit:
+            break
     return results
 
 
@@ -184,5 +200,6 @@ async def get_result(image_id: str):
 
 
 @app.get("/results")
-async def get_results(limit: int = Query(default=20, ge=1, le=100)):
-    return {"results": await run_in_threadpool(list_results, limit)}
+async def get_results(limit: int = Query(default=20, ge=1, le=100),
+                      source: str | None = Query(default=None, pattern="^(user|test)$")):
+    return {"results": await run_in_threadpool(list_results, limit, source)}

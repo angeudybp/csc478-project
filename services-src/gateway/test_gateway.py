@@ -23,12 +23,14 @@ class FakeUpstreams:
 
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
+        self.queries: list[str] = []
         self.stored: dict[str, bytes] = {}
         self.fail: dict[str, Exception | int] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         service = request.url.host.split("-")[0]
         self.calls.append((service, request.url.path))
+        self.queries.append(request.url.query.decode())
         failure = self.fail.get(service)
         if isinstance(failure, Exception):
             raise failure
@@ -48,6 +50,8 @@ class FakeUpstreams:
         if request.method == "PUT":
             self.stored[request.url.path] = request.content
             return httpx.Response(201, json={})
+        if request.url.path == "/results":
+            return httpx.Response(200, json={"results": []})
         if request.url.path in self.stored:
             body = self.stored[request.url.path]
             ctype = "image/jpeg" if request.url.path.startswith("/objects/") else "application/json"
@@ -107,6 +111,25 @@ def test_result_can_be_fetched_back(client):
     r = client.get(f"/api/v1/results/{image_id}")
     assert r.status_code == 200
     assert r.json()["imageId"] == image_id
+
+
+def test_saved_upload_can_be_retrieved_in_full(client):
+    original = jpeg_bytes()
+    image_id = upload(client, original).json()["imageId"]
+    assert client.get(f"/api/v1/results/{image_id}").json()["label"] == "tabby cat"
+    r = client.get(f"/api/v1/images/{image_id}?variant=original")
+    assert r.status_code == 200 and r.content == original
+    r = client.get(f"/api/v1/images/{image_id}?variant=processed")
+    assert r.status_code == 200 and r.content == base64.b64decode(PROCESSED)
+
+
+def test_results_list_passes_the_source_filter_to_storage(client, upstreams):
+    assert client.get("/api/v1/results?limit=50&source=user").json() == {"results": []}
+    assert upstreams.calls[-1] == ("storage", "/results")
+    assert upstreams.queries[-1] == "limit=50&source=user"
+    client.get("/api/v1/results")
+    assert upstreams.queries[-1] == "limit=20"
+    assert client.get("/api/v1/results?source=admin").status_code == 400
 
 
 def test_images_download_named_after_the_prediction(client):

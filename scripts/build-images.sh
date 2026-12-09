@@ -7,12 +7,19 @@
 #
 # --push needs a one-time `docker login ghcr.io` with a token that has write:packages,
 # and the packages set to public so cluster nodes can pull without a secret.
+#
+# Each image gets the tag its manifest in deployments/ asks for, so what is built is what gets
+# deployed (gateway and storage are 0.3.0, the rest 0.2.0). TAG=x.y.z overrides it for all five.
 set -euo pipefail
 
 REGISTRY="${REGISTRY:-ghcr.io/angeudybp}"
-TAG="${TAG:-0.2.0}"
 SERVICES=(gateway preprocess inference metrics-sidecar storage)
-SRC="$(cd "$(dirname "$0")/../services-src" && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$ROOT/services-src"
+
+manifest_tag() {  # manifest_tag <service>: the tag deployments/ uses for that image
+  grep -ho "kubevision-$1:[^\"[:space:]]*" "$ROOT"/deployments/*.yaml | head -1 | cut -d: -f2
+}
 
 mode="${1:-local}"
 case "$mode" in
@@ -21,7 +28,9 @@ case "$mode" in
 esac
 
 for svc in "${SERVICES[@]}"; do
-  image="$REGISTRY/kubevision-$svc:$TAG"
+  tag="${TAG:-$(manifest_tag "$svc")}"
+  [[ -n "$tag" ]] || { echo "no image tag for $svc in deployments/" >&2; exit 1; }
+  image="$REGISTRY/kubevision-$svc:$tag"
   echo "==> $image"
   docker build -q -t "$image" -f "$SRC/$svc/Dockerfile" "$SRC" >/dev/null
   case "$mode" in
@@ -32,4 +41,4 @@ for svc in "${SERVICES[@]}"; do
   esac
 done
 
-echo "Built ${#SERVICES[@]} images with tag $TAG${mode:+ ($mode)}"
+echo "Built ${#SERVICES[@]} images${mode:+ ($mode)}"

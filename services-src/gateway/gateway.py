@@ -196,8 +196,12 @@ async def get_result(image_id: str, request: Request):
 
 
 @app.get("/api/v1/results")
-async def list_results(request: Request, limit: int = Query(default=20, ge=1, le=100)):
-    return (await _from_storage(request, f"/results?limit={limit}")).json()
+async def list_results(request: Request, limit: int = Query(default=20, ge=1, le=100),
+                       source: str | None = Query(default=None, pattern="^(user|test)$")):
+    """Newest results first. ``source=user`` leaves out the test scripts' uploads; storage
+    searches its whole index, so real uploads stay listed however many tests came after them."""
+    query = f"limit={limit}" + (f"&source={source}" if source else "")
+    return (await _from_storage(request, f"/results?{query}")).json()
 
 
 def download_name(label: str, image_id: str, variant: str, content_type: str) -> str:

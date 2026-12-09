@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -64,3 +66,56 @@ def test_bad_variant_and_content_type(client):
                       headers={"Content-Type": "image/png"}).status_code == 400
     assert client.put("/objects/img_V/original", content=b"x",
                       headers={"Content-Type": "image/gif"}).status_code == 415
+
+
+def _save_upload(client, image_id: str, source: str, original: bytes) -> None:
+    """What the gateway does for one upload: both images, then the prediction record."""
+    client.put(f"/objects/{image_id}/original", content=original, headers={"Content-Type": "image/png"})
+    client.put(f"/objects/{image_id}/processed", content=b"\xff\xd8\xff" + original,
+               headers={"Content-Type": "image/jpeg"})
+    assert client.put(f"/results/{image_id}", json={"label": "cat", "source": source}).status_code == 201
+
+
+def test_user_uploads_survive_a_flood_of_test_uploads(client):
+    # The FABRIC evidence scripts make ~130 test uploads; the old gallery only looked at the newest
+    # 100 results and filtered tests out afterwards, so earlier real uploads vanished from it.
+    users = [f"img_U{i}" for i in range(5)]
+    for i, image_id in enumerate(users):
+        _save_upload(client, image_id, "user", f"png-{i}".encode())
+    for i in range(150):
+        _save_upload(client, f"img_T{i}", "test", b"png-test")
+
+    newest_100 = [r["imageId"] for r in client.get("/results?limit=100").json()["results"]]
+    assert not set(users) & set(newest_100)  # The bug: unfiltered, they are out of reach.
+
+    listed = client.get("/results?limit=50&source=user").json()["results"]
+    assert [r["imageId"] for r in listed] == users[::-1]
+    assert all(r["source"] == "user" for r in listed)
+    assert len(client.get("/results?limit=3&source=user").json()["results"]) == 3
+    assert len(client.get("/results?limit=100&source=test").json()["results"]) == 100
+
+    # Every listed upload can be fetched back, also after a restart on the same volume.
+    storage._object_paths.clear()
+    for i, image_id in enumerate(users):
+        assert client.get(f"/results/{image_id}").json()["label"] == "cat"
+        assert client.get(f"/objects/{image_id}/original").content == f"png-{i}".encode()
+        assert client.get(f"/objects/{image_id}/processed").content == b"\xff\xd8\xff" + f"png-{i}".encode()
+
+
+def test_source_filter_reads_index_lines_written_before_the_field(client, tmp_path):
+    # Index lines from the deployed 0.2.0 storage carry no source: the record decides, and a
+    # record without one counts as a user upload.
+    for image_id, record in [("img_A", {"source": "user"}), ("img_B", {"source": "test"}),
+                             ("img_C", {})]:
+        (tmp_path / "results" / f"{image_id}.json").write_text(json.dumps({**record, "imageId": image_id}))
+    (tmp_path / "index" / "manifest.jsonl").write_text(
+        "".join(json.dumps({"imageId": i, "savedAt": None}) + "\n" for i in ("img_A", "img_B", "img_C")))
+    client.put("/results/img_D", json={"source": "user"})  # A new-style line after the old ones.
+
+    ids = [r["imageId"] for r in client.get("/results?limit=10&source=user").json()["results"]]
+    assert ids == ["img_D", "img_C", "img_A"]
+    assert [r["imageId"] for r in client.get("/results?source=test").json()["results"]] == ["img_B"]
+
+
+def test_unknown_source_filter_is_rejected(client):
+    assert client.get("/results?source=admin").status_code == 400

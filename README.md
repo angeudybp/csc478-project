@@ -256,7 +256,7 @@ Service is spreading load, while the model server itself stays free of metrics c
 
 ## Tests
 
-- **Unit tests** (57, pytest): `docker run --rm -v "$PWD/services-src:/src" -w /src python:3.11-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"`
+- **Unit tests** (62, pytest): `docker run --rm -v "$PWD/services-src:/src" -w /src python:3.11-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"`
 - **API smoke test** (18 checks: happy path, retrieval, label-named downloads, 413/415/400/404 cases, UI): `scripts/smoke.sh`
 - **Operational evidence** (scaling, self-healing, scale-to-zero, load balancing, rebuild): `scripts/evidence.sh`
 
@@ -270,7 +270,7 @@ reflects the first two rows and the name change.
 | M1 design | As built (M2/M3) | Why |
 |---|---|---|
 | Single-node Minikube | 3-node RKE2 on FABRIC, built with the course's Ansible playbooks (Minikube kept for development) | The course deploys on FABRIC; more than one node also makes replica spreading and self-healing visible |
-| Images loaded with `minikube image load` | Images on GHCR (`ghcr.io/angeudybp/kubevision-*:0.2.0`); `fabric/load-images.sh` as fallback | FABRIC nodes need a registry |
+| Images loaded with `minikube image load` | Images on GHCR (`ghcr.io/angeudybp/kubevision-*`, tags as in `deployments/`); `fabric/load-images.sh` as fallback | FABRIC nodes need a registry |
 | Mock inference in M2, real model in M3 | Real MobileNetV2 (`mobilenetv2-12`, ONNX Model Zoo) already in M2; `MOCK_MODE=1` kept for unit tests | Ahead of schedule: real labels make the demo meaningful |
 | No UI | React web UI served by the gateway at `/` | Easier demonstration; still one external Service |
 | Project name KubeBalancer | KubeVision | The system classifies images; the name now says so |

@@ -11,8 +11,10 @@
 set -euo pipefail
 
 REGISTRY="${REGISTRY:-ghcr.io/angeudybp}"
-TAG="${TAG:-0.2.0}"
 SERVICES=(gateway preprocess inference metrics-sidecar storage)
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Each image's tag is the one deployments/ asks for (as in scripts/build-images.sh); TAG overrides.
+manifest_tag() { grep -ho "kubevision-$1:[^\"[:space:]]*" "$ROOT"/deployments/*.yaml | head -1 | cut -d: -f2; }
 # RKE2's bundled containerd client and socket.
 CTR="sudo /var/lib/rancher/rke2/bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
 
@@ -21,7 +23,7 @@ ssh_opts=()
 [[ -n "${SSH_CONFIG:-}" ]] && ssh_opts=(-F "$SSH_CONFIG")
 
 images=()
-for svc in "${SERVICES[@]}"; do images+=("$REGISTRY/kubevision-$svc:$TAG"); done
+for svc in "${SERVICES[@]}"; do images+=("$REGISTRY/kubevision-$svc:${TAG:-$(manifest_tag "$svc")}"); done
 
 # $CTR is meant to expand here, on this machine, into the command the node runs.
 # shellcheck disable=SC2029

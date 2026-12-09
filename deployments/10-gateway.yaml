@@ -25,7 +25,7 @@ spec:
         runAsUser: 10001
       containers:
         - name: gateway
-          image: ghcr.io/angeudybp/kubevision-gateway:0.2.0
+          image: ghcr.io/angeudybp/kubevision-gateway:0.3.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

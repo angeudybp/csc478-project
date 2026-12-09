@@ -57,12 +57,15 @@ export function uploadImage(file: File, onProgress: (fraction: number) => void):
   });
 }
 
-/** Recent uploads made by people. Uploads from the test scripts are left out. */
+/**
+ * Recent uploads made by people. The test scripts' uploads are left out by the server, which
+ * searches all of history, so a burst of test traffic can never push real uploads off the list.
+ */
 export async function listResults(limit = 50): Promise<Result[]> {
-  const res = await fetch("/api/v1/results?limit=100"); // The API maximum; tests are filtered out below.
+  const res = await fetch(`/api/v1/results?limit=${limit}&source=user`);
   const body = await res.json().catch(() => null);
   if (!res.ok) throw toApiError(res.status, body);
-  return (body as { results: Result[] }).results.filter((r) => r.source !== "test").slice(0, limit);
+  return (body as { results: Result[] }).results;
 }
 
 export function imageUrl(imageId: string, variant: "original" | "processed"): string {
